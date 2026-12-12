@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -14,6 +15,9 @@ from aurcap_voice import tools
 from aurcap_voice.agent import TEXT_MODEL, Conversation
 
 app = FastAPI(title="AURCAP Voice")
+# Lets the AURCAP GIS dashboard on GitHub Pages call /api/turn. Add more origins with AURCAP_ALLOWED_ORIGINS.
+_ORIGINS = ["https://nhasani92.github.io"] + [o.strip() for o in os.getenv("AURCAP_ALLOWED_ORIGINS", "").split(",") if o.strip()]
+app.add_middleware(CORSMiddleware, allow_origins=_ORIGINS, allow_methods=["GET", "POST"], allow_headers=["*"])
 STATIC = Path(__file__).parent / "static"
 SESSIONS: dict[str, Conversation] = {}
 
