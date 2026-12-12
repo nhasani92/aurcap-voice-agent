@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AURCAP Voice</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+ body{font-family:system-ui,sans-serif;margin:0;display:grid;grid-template-columns:380px 1fr;height:100vh;color:#1d2a36}
+ #side{padding:16px;overflow:auto;border-right:1px solid #dde3ea}
+ #map{height:100vh}
+ h1{font-size:20px;margin:0 0 4px} .sub{color:#5a6b7b;font-size:13px;margin-bottom:12px}
+ button{font:inherit;padding:10px 14px;border-radius:8px;border:1px solid #1b5e8a;background:#1b6fa3;color:#fff;cursor:pointer}
+ button.secondary{background:#fff;color:#1b6fa3}
+ #talk.rec{background:#c0392b;border-color:#c0392b}
+ .msg{margin:8px 0;padding:8px 10px;border-radius:8px;background:#f2f5f8;font-size:14px}
+ .msg.agent{background:#e6f1f8}
+ .wo{border:1px solid #e0a800;background:#fff8e1;padding:10px;border-radius:8px;margin:8px 0;font-size:14px}
+ details{font-size:12px;color:#5a6b7b} pre{white-space:pre-wrap}
+ .row{display:flex;gap:8px;margin:8px 0}
+ input{flex:1;padding:9px;border-radius:8px;border:1px solid #c5ced8;font:inherit}
+ .note{font-size:12px;color:#8a6d00;margin-top:12px}
+</style>
+</head>
+<body>
+<div id="side">
+ <h1>AURCAP Voice</h1>
+ <div class="sub">Ask about flood risk, heat, standing water or pumps in Hyderabad. English, Telugu or Hindi.</div>
+ <div class="row"><button id="talk">Hold to talk</button><button class="secondary" id="speak">Voice reply: on</button></div>
+ <div class="row"><input id="text" placeholder="Or type a question"><button class="secondary" id="send">Send</button></div>
+ <div id="log"></div>
+ <div class="note">Prototype: locality values are demo data, not measurements.</div>
+</div>
+<div id="map"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map = L.map('map').setView([17.42, 78.46], 11);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution: '© OpenStreetMap'}).addTo(map);
+let marker = null, sessionId = '', speakOn = true, rec = null, chunks = [];
+const log = document.getElementById('log');
+
+function add(cls, html){ const d=document.createElement('div'); d.className='msg '+cls; d.innerHTML=html; log.prepend(d); return d; }
+function esc(s){ return (s||'').replace(/[&<>]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+function say(text){
+  if(!speakOn || !window.speechSynthesis) return;
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = /[ఀ-౿]/.test(text) ? 'te-IN' : /[ऀ-ॿ]/.test(text) ? 'hi-IN' : 'en-IN';
+  speechSynthesis.speak(u);
+}
+
+async function send(form){
+  form.append('session_id', sessionId);
+  const r = await fetch('/api/turn', {method:'POST', body: form});
+  if(!r.ok){ add('agent', esc((await r.json()).detail || 'Error')); return; }
+  const j = await r.json(); sessionId = j.session_id;
+  const d = add('agent', esc(j.answer) + `<details><summary>${j.trace.length} tool call(s)</summary><pre>${esc(JSON.stringify(j.trace.map(t=>({tool:t.tool,args:t.args})),null,1))}</pre></details>`);
+  say(j.answer);
+  if(j.place){ if(marker) map.removeLayer(marker); marker = L.marker([j.place.lat, j.place.lon]).addTo(map).bindPopup(j.place.name).openPopup(); map.setView([j.place.lat, j.place.lon], 13); }
+  for(const wo of j.drafts){ showOrder(wo); }
+}
+
+function showOrder(wo){
+  const box = document.createElement('div'); box.className='wo';
+  box.innerHTML = `<b>${wo.id}</b> · <span class="st">${wo.status}</span><br>${esc(wo.readback)}<div class="row"><button class="c">Confirm on screen</button>${wo.needs_supervisor?'<button class="secondary s">Supervisor approve</button>':''}</div>`;
+  box.querySelector('.c').onclick = async ()=>{ const f=new FormData(); f.append('tap_token', wo.tap_token);
+    const j = await (await fetch(`/api/workorders/${wo.id}/tap`,{method:'POST',body:f})).json(); box.querySelector('.st').textContent = j.status; };
+  const s = box.querySelector('.s'); if(s) s.onclick = async ()=>{ const j = await (await fetch(`/api/workorders/${wo.id}/supervisor`,{method:'POST'})).json(); box.querySelector('.st').textContent = j.status; };
+  log.prepend(box);
+}
+
+const talk = document.getElementById('talk');
+async function start(){
+  const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+  rec = new MediaRecorder(stream); chunks = [];
+  rec.ondataavailable = e => chunks.push(e.data);
+  rec.onstop = () => { stream.getTracks().forEach(t=>t.stop()); const blob = new Blob(chunks, {type: rec.mimeType});
+    add('', '🎙️ (voice question sent)'); const f = new FormData(); f.append('audio', blob, 'q.webm'); send(f); };
+  rec.start(); talk.classList.add('rec'); talk.textContent='Listening… release to send';
+}
+function stop(){ if(rec && rec.state==='recording'){ rec.stop(); } talk.classList.remove('rec'); talk.textContent='Hold to talk'; }
+talk.onmousedown = start; talk.onmouseup = stop; talk.ontouchstart = e=>{e.preventDefault(); start();}; talk.ontouchend = stop;
+document.getElementById('send').onclick = ()=>{ const t=document.getElementById('text'); if(!t.value) return; add('', esc(t.value)); const f=new FormData(); f.append('text', t.value); t.value=''; send(f); };
+document.getElementById('text').onkeydown = e=>{ if(e.key==='Enter') document.getElementById('send').click(); };
+document.getElementById('speak').onclick = e=>{ speakOn=!speakOn; e.target.textContent='Voice reply: '+(speakOn?'on':'off'); };
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+google-genai>=1.30
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+numpy>=1.26
+# for the laptop Live API client only:
+# sounddevice>=0.4
+# for tests:
+# pytest httpx
